@@ -16,6 +16,11 @@ from .weblate_adapter import project_language_setup
 urlpatterns = [
     path("pebble/publication/", publication_views.dashboard, name="pebble-publication"),
     path(
+        "pebble/publication/fonts/",
+        publication_views.font_reviews,
+        name="pebble-publication-fonts",
+    ),
+    path(
         "pebble/publication/<str:locale>/",
         publication_views.language,
         name="pebble-publication-language",

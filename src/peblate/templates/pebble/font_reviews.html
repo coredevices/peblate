@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="{% url 'pebble-publication' %}">Back to language pack publication</a></p>
+<div class="card"><div class="card-header"><h1 class="card-title">Fonts waiting for review</h1></div><div class="card-body">
+<p>These language packs use custom fonts that no current project maintainer has approved in their present state. Their updates are held until the fonts are approved; the last published pack stays available.</p>
+{% if reviews %}
+<table class="table"><thead><tr><th>Language pack</th><th>Fonts</th><th>Why</th><th>Waiting since</th></tr></thead><tbody>
+{% for review in reviews %}<tr><td><a href="{% url 'pebble-publication-language' review.locale %}">{{ review.locale }}</a></td><td>{{ review.fonts|join:", "|default:"Unknown" }}</td><td>{{ review.reason }}</td><td>{% if review.waiting_since %}{{ review.waiting_since|date:"DATETIME_FORMAT" }}{% else %}Not recorded yet{% endif %}</td></tr>{% endfor %}
+</tbody></table>
+<p class="small">To approve, open the language pack, build a draft, test it on a watch, then confirm the license and rendering review.</p>
+{% else %}
+<p>No fonts are waiting for review.</p>
+{% endif %}
+{% if recipients %}<p class="small">New reviews are emailed to {{ recipients|join:", " }}.</p>{% else %}<p class="small">No email is sent: set Weblate's contact address (<code>ADMINS_CONTACT</code>) or <code>ADMINS</code>.</p>{% endif %}
+</div></div>
+{% endblock %}

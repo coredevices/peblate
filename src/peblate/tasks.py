@@ -210,3 +210,11 @@ def cleanup_jobs():
             and timezone.now().timestamp() - child.stat().st_mtime > 86400
         ):
             shutil.rmtree(child, ignore_errors=True)
+
+
+@app.task(name="peblate.tasks.notify_font_reviews", trail=False)
+def notify_font_reviews():
+    from .font_reviews import notify
+    from .weblate_adapter import component
+
+    notify(component())

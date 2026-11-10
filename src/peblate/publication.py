@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 import polib
+from pebble_language_tools.lang_commands import resolve_font_entries
 from pebble_language_tools.release_packs import completion
 from pebble_language_tools.release_policy import font_inputs, has_custom_fonts
 from weblate.auth.data import SELECTION_MANUAL
@@ -114,6 +115,57 @@ def font_approval(owner, locale, current_hash):
         "note": approval.note,
         "acceptedMissingCharacters": approval.accepted_missing_characters,
         "unknownBaselineAccepted": approval.unknown_baseline_accepted,
+    }
+
+
+def font_review(owner, locale):
+    """Why this pack's custom fonts wait for a maintainer, or None if they don't.
+
+    Matches font_approval() without exporting the catalog, so every pack can be
+    checked on one page.
+    """
+    store, catalog_path, _ = pack_inputs(owner, locale)
+    fonts = []
+    try:
+        with store.lock:
+            mapping = store.mapping(catalog_path, locale)
+            if not has_custom_fonts(mapping):
+                return None
+            fonts = sorted(
+                {
+                    entry.get("original_name") or entry["file"]
+                    for entry in resolve_font_entries(mapping).values()
+                    if entry.get("file")
+                }
+            )
+            current_hash = font_inputs(store.path(catalog_path.parent), mapping)
+    except (ValueError, OSError, KeyError) as error:
+        return {
+            "locale": locale,
+            "fonts": fonts,
+            "state": "invalid",
+            "reason": f"The fonts cannot be checked: {error}",
+        }
+    approval = (
+        FontApproval.objects.select_related("approved_by")
+        .filter(component=owner, locale=locale)
+        .first()
+    )
+    if not approval:
+        state, reason = "new", "Never approved"
+    elif approval.input_hash != current_hash:
+        state = "changed"
+        reason = "Fonts, licenses or coverage data changed since the last approval"
+    elif not approval.approved_by or not is_maintainer(approval.approved_by, owner):
+        state = "approver"
+        reason = "The approving maintainer no longer manages this project"
+    else:
+        return None
+    return {
+        "locale": locale,
+        "fonts": fonts,
+        "state": f"{state}:{current_hash}",
+        "reason": reason,
     }
 
 

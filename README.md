@@ -43,6 +43,13 @@ Languages without reviewers remain community drafts; held updates retain their
 previous published pack. English font-only packs need font approval and coverage
 checks, but no wording reviewer.
 
+Only project maintainers can approve fonts; language reviewers cannot.
+Maintainers find every pack whose custom fonts await approval under **Fonts
+waiting for review** on the publication page. An hourly task emails Weblate's
+contact address (`ADMINS_CONTACT`, or `ADMINS` when unset) once each time a
+pack's fonts start waiting: first uploads, changed fonts or licenses, refreshed
+coverage data, or an approver who lost project management permission.
+
 Decisions are stored in Weblate. The automated publisher in
 `pebbleos-translations` reads them through Peblate's authenticated, read-only API.
 Draft downloads are for testing and do not publish a pack.
@@ -66,6 +73,10 @@ PEBLATE_CACHE_ROOT = "/var/lib/weblate/peblate"
 CELERY_BEAT_SCHEDULE = {
     **globals().get("CELERY_BEAT_SCHEDULE", {}),
     "peblate-cleanup": {"task": "peblate.tasks.cleanup_jobs", "schedule": 3600.0},
+    "peblate-font-reviews": {
+        "task": "peblate.tasks.notify_font_reviews",
+        "schedule": 3600.0,
+    },
 }
 ```
 

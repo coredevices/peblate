@@ -15,6 +15,7 @@ from pebble_language_tools.release_policy import asset as safe_asset
 from pebble_language_tools.release_policy import font_inputs, gaps, has_custom_fonts
 from weblate.lang.models import Language
 
+from .font_reviews import pending, recipients, with_waiting_since
 from .models import FontApproval, LanguageJob, PublicationSettings
 from .permissions import require_capability
 from .publication import evidence, is_maintainer, pack_inputs, pack_locales
@@ -121,7 +122,31 @@ def dashboard(request):
     return render(
         request,
         "pebble/publication.html",
-        {"owner": owner, "maintainer": maintainer, "form": form, "rows": rows},
+        {
+            "owner": owner,
+            "maintainer": maintainer,
+            "form": form,
+            "rows": rows,
+            "fonts_waiting": sum(
+                row["custom_fonts"] and not row["font_approved"] for row in rows
+            ),
+        },
+    )
+
+
+@never_cache
+@require_capability()
+def font_reviews(request):
+    owner = component()
+    require_maintainer(request.user, owner)
+    return render(
+        request,
+        "pebble/font_reviews.html",
+        {
+            "owner": owner,
+            "reviews": with_waiting_since(owner, pending(owner)),
+            "recipients": recipients(),
+        },
     )
 
 

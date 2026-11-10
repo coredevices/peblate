@@ -12,4 +12,8 @@ configure_pebble_auth(globals())
 CELERY_BEAT_SCHEDULE = {
     **globals().get("CELERY_BEAT_SCHEDULE", {}),
     "peblate-cleanup": {"task": "peblate.tasks.cleanup_jobs", "schedule": 3600.0},
+    "peblate-font-reviews": {
+        "task": "peblate.tasks.notify_font_reviews",
+        "schedule": 3600.0,
+    },
 }

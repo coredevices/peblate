@@ -19,6 +19,18 @@ def configuration_checks(app_configs, **kwargs):
                 id="peblate.E002",
             )
         )
+    scheduled = {
+        entry.get("task")
+        for entry in getattr(settings, "CELERY_BEAT_SCHEDULE", {}).values()
+    }
+    for task in ("peblate.tasks.cleanup_jobs", "peblate.tasks.notify_font_reviews"):
+        if task not in scheduled:
+            errors.append(
+                Warning(
+                    f"Add {task} to CELERY_BEAT_SCHEDULE; see the Peblate README.",
+                    id="peblate.W002",
+                )
+            )
     if version("weblate") != "2026.9.1":
         errors.append(
             Warning(

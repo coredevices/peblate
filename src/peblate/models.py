@@ -96,3 +96,21 @@ class FontApproval(models.Model):
                 fields=["component", "locale"], name="peblate_font_approval"
             ),
         )
+
+
+class FontReviewNotice(models.Model):
+    """When fonts in their current state started waiting for review and were announced."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    component = models.ForeignKey("trans.Component", on_delete=models.CASCADE)
+    locale = models.CharField(max_length=80)
+    state = models.CharField(max_length=200)
+    waiting_since = models.DateTimeField(default=timezone.now)
+    notified_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=["component", "locale"], name="peblate_font_review_notice"
+            ),
+        )
