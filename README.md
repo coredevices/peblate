@@ -50,6 +50,16 @@ contact address (`ADMINS_CONTACT`, or `ADMINS` when unset) once each time a
 pack's fonts start waiting: first uploads, changed fonts or licenses, refreshed
 coverage data, or an approver who lost project management permission.
 
+## Push recovery
+
+Weblate locks a component when a push fails, and unlocks it only after a later
+push succeeds. It pushes again only after a new commit, which a locked component
+never gets, so one transient remote error keeps translators locked out. The
+`peblate.tasks.retry_failed_pushes` task, scheduled every 15 minutes, queues a
+push for each component whose only locking alert is `PushFailure`. On success
+Weblate clears the alert and lifts its automatic lock. Merge, update and parse
+failures, and locks set by people, are left for a maintainer.
+
 Decisions are stored in Weblate. The automated publisher in
 `pebbleos-translations` reads them through Peblate's authenticated, read-only API.
 Draft downloads are for testing and do not publish a pack.

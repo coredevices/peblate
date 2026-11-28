@@ -16,4 +16,8 @@ CELERY_BEAT_SCHEDULE = {
         "task": "peblate.tasks.notify_font_reviews",
         "schedule": 3600.0,
     },
+    "peblate-push-recovery": {
+        "task": "peblate.tasks.retry_failed_pushes",
+        "schedule": 900.0,
+    },
 }
