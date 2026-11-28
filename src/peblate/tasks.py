@@ -218,3 +218,10 @@ def notify_font_reviews():
     from .weblate_adapter import component
 
     notify(component())
+
+
+@app.task(name="peblate.tasks.retry_failed_pushes", trail=False)
+def retry_failed_pushes():
+    from .push_recovery import retry_failed_pushes as retry
+
+    return retry()
