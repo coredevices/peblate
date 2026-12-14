@@ -5,6 +5,7 @@ from django.urls import include, path
 
 from . import (
     auth_views,
+    font_review_api,
     job_views,
     publication_views,
     release_views,
@@ -49,6 +50,32 @@ urlpatterns = [
         "api/pebble/release/<str:code>/",
         release_views.release_evidence,
         name="pebble-release-evidence",
+    ),
+    path("api/pebble/fonts/", font_review_api.waiting, name="pebble-api-fonts"),
+    path(
+        "api/pebble/fonts/<str:locale>/",
+        font_review_api.detail,
+        name="pebble-api-font",
+    ),
+    path(
+        "api/pebble/fonts/<str:locale>/build/",
+        font_review_api.build,
+        name="pebble-api-font-build",
+    ),
+    path(
+        "api/pebble/fonts/<str:locale>/drafts/<uuid:job_id>/",
+        font_review_api.draft,
+        name="pebble-api-font-draft",
+    ),
+    path(
+        "api/pebble/fonts/<str:locale>/asset/<str:slot>/<str:kind>/",
+        font_review_api.asset,
+        name="pebble-api-font-asset",
+    ),
+    path(
+        "api/pebble/fonts/<str:locale>/approve/",
+        font_review_api.approve,
+        name="pebble-api-font-approve",
     ),
     path("accounts/login/", auth_views.pebble_login, name="login"),
     path(

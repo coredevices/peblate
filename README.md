@@ -50,6 +50,29 @@ contact address (`ADMINS_CONTACT`, or `ADMINS` when unset) once each time a
 pack's fonts start waiting: first uploads, changed fonts or licenses, refreshed
 coverage data, or an approver who lost project management permission.
 
+### Font review API
+
+Automated reviewers, such as an AI agent, can do the same review with a Weblate
+API token (`Authorization: Token <key>`) belonging to a maintainer. Give the
+agent its own Weblate account with project management permission, so its
+approvals are recorded and published under its name rather than a person's.
+
+| Request | Purpose |
+|---|---|
+| `GET /api/pebble/fonts/` | Packs whose fonts wait for review, and why |
+| `GET /api/pebble/fonts/<locale>/` | Fonts, licenses, latest build and the caller's newest draft with its coverage gaps |
+| `POST /api/pebble/fonts/<locale>/build/` | Build a private draft of the current fonts (`coverage_language` for font-only packs) |
+| `GET /api/pebble/fonts/<locale>/asset/<slot>/font/` or `.../license/` | Download a font or its license |
+| `GET /api/pebble/fonts/<locale>/drafts/<id>/` | Download the draft `.pbl` |
+| `POST /api/pebble/fonts/<locale>/approve/` | Approve the fonts of one of the caller's current drafts |
+
+The approval body is JSON: `job` (the draft id), `redistribution` and
+`rendering` (both `true`: the reviewer checked each license and the draft's
+rendering), `accept_gaps` and `accept_unknown` (required when the draft reports
+missing characters or an unknown alphabet) and a `note` describing what was
+checked. The same rules as the web form apply: the draft must be the caller's,
+successful and built from the current fonts, licenses and coverage data.
+
 ## Push recovery
 
 Weblate locks a component when a push fails, and unlocks it only after a later

@@ -5,7 +5,7 @@ from django.contrib import messages
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.http import FileResponse, Http404, HttpResponse
-from django.shortcuts import get_object_or_404, redirect, render
+from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
@@ -69,6 +69,145 @@ def inputs_for_user(request, locale):
     if not request.user.has_perm("translation.download", translation or owner):
         raise PermissionDenied("Your role cannot view this language pack.")
     return owner, store, catalog, translation
+
+
+class ApprovalError(Exception):
+    def __init__(self, message, status):
+        super().__init__(message)
+        self.status = status
+
+
+def start_build(user, owner, translation, locale, coverage=""):
+    """Queue a private draft build of the current fonts, or return the one running."""
+    from .job_views import submit_job
+
+    if not translation and not Language.objects.filter(code=coverage).exists():
+        raise ApprovalError("Choose the language these fonts cover.", 400)
+    with transaction.atomic():
+        # Serialize job creation even for font-only packs with no native Translation.
+        type(owner).objects.select_for_update().get(pk=owner.pk)
+        job, created = LanguageJob.objects.get_or_create(
+            owner=user,
+            translation=translation,
+            component=owner if not translation else None,
+            locale=locale,
+            operation="build",
+            status__in=["queued", "running"],
+            defaults={"status": "queued", "coverage_language": coverage},
+        )
+        if created:
+            transaction.on_commit(lambda: submit_job(job))
+    return job
+
+
+def latest_build(user, owner, translation, locale):
+    return (
+        LanguageJob.objects.filter(
+            owner=user,
+            locale=locale,
+            operation="build",
+            status="succeeded",
+            expires_at__gt=timezone.now(),
+        )
+        .filter(translation=translation, component=owner if not translation else None)
+        .order_by("-finished_at")
+        .first()
+    )
+
+
+def approve_fonts(
+    user,
+    owner,
+    store,
+    catalog,
+    translation,
+    locale,
+    *,
+    job_id,
+    accept_gaps,
+    accept_unknown,
+    note,
+):
+    """Record a maintainer's approval of the fonts in one of their successful drafts.
+
+    The web form and the API share these checks: custom fonts only, a current
+    successful draft built by the approver, and explicit acceptance of gaps.
+    """
+    with store.lock:
+        if not has_custom_fonts(store.mapping(catalog, locale)):
+            raise ApprovalError(
+                "Built-in fonts are checked automatically and do not need approval.",
+                400,
+            )
+    job = LanguageJob.objects.filter(
+        pk=job_id,
+        owner=user,
+        locale=locale,
+        translation=translation,
+        component=owner if not translation else None,
+        operation="build",
+        status="succeeded",
+        expires_at__gt=timezone.now(),
+    ).first()
+    if job is None:
+        raise ApprovalError("No current successful draft with this ID.", 404)
+    if not job.report or not job.report.get("ok") or not job.font_input_hash:
+        raise ApprovalError("Build a successful draft before approving its fonts.", 409)
+    missing = gaps(job.report)
+    unknown = any(
+        item["code"] == "language_baseline_unknown" for item in job.report["issues"]
+    )
+    if missing and not accept_gaps or unknown and not accept_unknown:
+        raise ApprovalError(
+            "Explicitly accept the displayed coverage gaps and unknown alphabet before approval.",
+            400,
+        )
+    with store.lock, transaction.atomic():
+        current = font_inputs(
+            store.path(catalog.parent), store.mapping(catalog, locale)
+        )
+        if current != job.font_input_hash:
+            raise ApprovalError(
+                "Fonts changed after this draft was built. Build and review a new draft.",
+                409,
+            )
+        approval, _ = FontApproval.objects.update_or_create(
+            component=owner,
+            locale=locale,
+            defaults={
+                "approved_by": user,
+                "input_hash": current,
+                "coverage_language": job.coverage_language,
+                "accepted_missing_characters": missing,
+                "unknown_baseline_accepted": accept_unknown,
+                "note": note,
+            },
+        )
+    return approval
+
+
+def open_asset(store, catalog, locale, slot, kind):
+    """A locale's font or license file and its download name, or Http404."""
+    with store.lock:
+        entries = resolve_font_entries(store.mapping(catalog, locale))
+        entry = entries.get(slot, {})
+        name = (
+            entry.get("file" if kind == "font" else "license")
+            if kind in ("font", "license")
+            else None
+        )
+        if kind == "license" and entry.get("file") and not name:
+            licenses = sorted(store.path(catalog.parent).glob("LICENSE*"))
+            name = licenses[0].name if len(licenses) == 1 else None
+        if not name:
+            raise Http404
+        try:
+            resource = safe_asset(store.path(catalog.parent), name).open("rb")
+        except (ValueError, OSError) as error:
+            raise Http404("Font asset is missing or outside this language") from error
+    return resource, entry.get(
+        "original_name" if kind == "font" else "license_original_name", name
+    )
 
 
 @never_cache
@@ -154,18 +293,7 @@ def font_reviews(request):
 @require_capability()
 def language(request, locale):
     owner, store, catalog, translation = inputs_for_user(request, locale)
-    job = (
-        LanguageJob.objects.filter(
-            owner=request.user,
-            locale=locale,
-            operation="build",
-            status="succeeded",
-            expires_at__gt=timezone.now(),
-        )
-        .filter(translation=translation, component=owner if not translation else None)
-        .order_by("-finished_at")
-        .first()
-    )
+    job = latest_build(request.user, owner, translation, locale)
     data = evidence(owner, locale)
     assets = []
     with store.lock:
@@ -233,29 +361,18 @@ def language(request, locale):
 @require_capability()
 @require_POST
 def check(request, locale):
-    from .job_views import submit_job
-
     owner, _, _, translation = inputs_for_user(request, locale)
     require_maintainer(request.user, owner)
-    coverage = ""
-    if not translation:
-        coverage = request.POST.get("coverage_language", "")
-        if not Language.objects.filter(code=coverage).exists():
-            return HttpResponse("Choose the language these fonts cover.", status=400)
-    with transaction.atomic():
-        # Serialize job creation even for font-only packs with no native Translation.
-        type(owner).objects.select_for_update().get(pk=owner.pk)
-        job, created = LanguageJob.objects.get_or_create(
-            owner=request.user,
-            translation=translation,
-            component=owner if not translation else None,
-            locale=locale,
-            operation="build",
-            status__in=["queued", "running"],
-            defaults={"status": "queued", "coverage_language": coverage},
+    try:
+        job = start_build(
+            request.user,
+            owner,
+            translation,
+            locale,
+            "" if translation else request.POST.get("coverage_language", ""),
         )
-        if created:
-            transaction.on_commit(lambda: submit_job(job))
+    except ApprovalError as error:
+        return HttpResponse(str(error), status=error.status)
     return redirect("pebble-job", job_id=job.pk)
 
 
@@ -264,67 +381,32 @@ def check(request, locale):
 def approve(request, locale):
     owner, store, catalog, translation = inputs_for_user(request, locale)
     require_maintainer(request.user, owner)
-    with store.lock:
-        if not has_custom_fonts(store.mapping(catalog, locale)):
-            return HttpResponse(
-                "Built-in fonts are checked automatically and do not need approval.",
-                status=400,
-            )
     form = FontApprovalForm(request.POST)
-    if not form.is_valid():
-        return HttpResponse(
-            "Confirm the license and rendering review and provide a note.", status=400
-        )
-    job = get_object_or_404(
-        LanguageJob,
-        pk=form.cleaned_data["job"],
-        owner=request.user,
-        locale=locale,
-        translation=translation,
-        component=owner if not translation else None,
-        operation="build",
-        status="succeeded",
-        expires_at__gt=timezone.now(),
-    )
-    if not job.report or not job.report.get("ok") or not job.font_input_hash:
-        return HttpResponse(
-            "Build a successful draft before approving its fonts.", status=409
-        )
-    missing = gaps(job.report)
-    unknown = any(
-        item["code"] == "language_baseline_unknown" for item in job.report["issues"]
-    )
-    if (
-        missing
-        and not form.cleaned_data["accept_gaps"]
-        or unknown
-        and not form.cleaned_data["accept_unknown"]
-    ):
-        return HttpResponse(
-            "Explicitly accept the displayed coverage gaps and unknown alphabet before approval.",
-            status=400,
-        )
-    with store.lock, transaction.atomic():
-        current = font_inputs(
-            store.path(catalog.parent), store.mapping(catalog, locale)
-        )
-        if current != job.font_input_hash:
-            return HttpResponse(
-                "Fonts changed after this draft was built. Build and review a new draft.",
-                status=409,
+    try:
+        if not form.is_valid():
+            with store.lock:
+                if not has_custom_fonts(store.mapping(catalog, locale)):
+                    raise ApprovalError(
+                        "Built-in fonts are checked automatically and do not need approval.",
+                        400,
+                    )
+            raise ApprovalError(
+                "Confirm the license and rendering review and provide a note.", 400
             )
-        FontApproval.objects.update_or_create(
-            component=owner,
-            locale=locale,
-            defaults={
-                "approved_by": request.user,
-                "input_hash": current,
-                "coverage_language": job.coverage_language,
-                "accepted_missing_characters": missing,
-                "unknown_baseline_accepted": form.cleaned_data["accept_unknown"],
-                "note": form.cleaned_data["note"],
-            },
+        approve_fonts(
+            request.user,
+            owner,
+            store,
+            catalog,
+            translation,
+            locale,
+            job_id=form.cleaned_data["job"],
+            accept_gaps=form.cleaned_data["accept_gaps"],
+            accept_unknown=form.cleaned_data["accept_unknown"],
+            note=form.cleaned_data["note"],
         )
+    except ApprovalError as error:
+        return HttpResponse(str(error), status=error.status)
     messages.success(
         request,
         "Font, license and rendering approval saved. Later font changes or new coverage gaps require another review.",
@@ -347,27 +429,5 @@ def revoke(request, locale):
 @require_capability()
 def asset(request, locale, slot, kind):
     _, store, catalog, _ = inputs_for_user(request, locale)
-    with store.lock:
-        entries = resolve_font_entries(store.mapping(catalog, locale))
-        entry = entries.get(slot, {})
-        name = (
-            entry.get("file" if kind == "font" else "license")
-            if kind in ("font", "license")
-            else None
-        )
-        if kind == "license" and entry.get("file") and not name:
-            licenses = sorted(store.path(catalog.parent).glob("LICENSE*"))
-            name = licenses[0].name if len(licenses) == 1 else None
-        if not name:
-            raise Http404
-        try:
-            resource = safe_asset(store.path(catalog.parent), name).open("rb")
-        except (ValueError, OSError) as error:
-            raise Http404("Font asset is missing or outside this language") from error
-        return FileResponse(
-            resource,
-            as_attachment=True,
-            filename=entry.get(
-                "original_name" if kind == "font" else "license_original_name", name
-            ),
-        )
+    resource, filename = open_asset(store, catalog, locale, slot, kind)
+    return FileResponse(resource, as_attachment=True, filename=filename)
