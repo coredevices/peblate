@@ -2,11 +2,13 @@
 
 import json
 import re
+import struct
 import time
 from pathlib import Path
 
 from django.test import Client
 from django.test.utils import setup_test_environment
+from pebble_language_tools.pack_format import FONT_SLOTS
 
 from peblate.weblate_adapter import component
 
@@ -74,7 +76,10 @@ assert job["status"] == "succeeded" and job["download_url"], job
 response = client.get(job["download_url"])
 assert response.status_code == 200
 assert "it_IT.pbl" in response["Content-Disposition"]
-assert b"".join(response.streaming_content)[:4] == b"\x15\0\0\0"
+# The pack header starts with its resource count: strings plus every font slot.
+assert b"".join(response.streaming_content)[:4] == struct.pack(
+    "<I", 1 + len(FONT_SLOTS)
+)
 print(
     "Real Celery worker built it_IT.pbl from the reviewed regional catalog", job["id"]
 )
