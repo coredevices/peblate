@@ -103,6 +103,35 @@ class AssetStoreTests(unittest.TestCase):
             "LICENSE.txt",
         )
 
+    def set_pixel_height(self, slot, height, code="he_IL"):
+        catalog = Path(code) / "tintin.po"
+        mapping = self.store.mapping(catalog, code)
+        for item in mapping["fonts"]:
+            if item["name"] == slot:
+                item["pixelHeight"] = height
+        self.store.path(catalog.with_name("lang_map.json")).write_bytes(
+            self.store.encode(mapping)
+        )
+        self.git(["add", "."])
+        self.git(["commit", "-m", "Tune font size"])
+
+    def test_reupload_keeps_pixel_height_only_for_the_same_font(self):
+        self.upload()
+        self.set_pixel_height("GOTHIC_18_EXTENDED", 17)
+        entry = self.store.upload(
+            Path("he_IL/tintin.po"),
+            "he_IL",
+            "GOTHIC_18_EXTENDED",
+            b"font",
+            b"new license",
+            "example.ttf",
+            "OFL.txt",
+        )
+        self.assertEqual(entry["pixelHeight"], 17)
+        mapping = self.store.mapping(Path("he_IL/tintin.po"), "he_IL")
+        self.assertEqual(mapping["fonts"][0]["pixelHeight"], 17)
+        self.assertNotIn("pixelHeight", self.replacement())
+
     def test_replacement_removes_assets_only_after_last_reference(self):
         original = self.upload()
         self.upload(slot="GOTHIC_24_EXTENDED")

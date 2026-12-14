@@ -178,6 +178,19 @@ class AssetStore:
                 "license_original_name": Path(license_name).name,
             }
             mapping = self.mapping(catalog, code)
+            previous = next(
+                (item for item in mapping["fonts"] if item["name"] == slot), None
+            )
+            # A size tuned for this font still applies when the same font is uploaded
+            # again, for example with a new license; a different font starts afresh.
+            if (
+                previous
+                and previous.get("pixelHeight")
+                and previous.get("file")
+                and (folder / previous["file"]).resolve()
+                == self.path(font_path).resolve()
+            ):
+                entry["pixelHeight"] = previous["pixelHeight"]
             mapping["fonts"] = sorted(
                 [item for item in mapping["fonts"] if item["name"] != slot] + [entry],
                 key=lambda item: item["name"],
